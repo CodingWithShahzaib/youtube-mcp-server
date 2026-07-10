@@ -14,6 +14,17 @@ import {
   viewsPerDay,
 } from "../../utils/duration.js";
 import { analyzeTitle, analyzeTranscript } from "../../analysis/channelAnalyzer.js";
+import { resolveToolName } from "../../server/toolRegistry.js";
+
+describe("toolRegistry", () => {
+  it("resolves underscore tool names from MCP clients", () => {
+    expect(resolveToolName("youtube_strategy_channel_audit")).toBe(
+      "youtube.strategy.channel_audit",
+    );
+    expect(resolveToolName("youtube_keyword_research")).toBe("youtube.keyword.research");
+    expect(resolveToolName("youtube.trending.videos")).toBe("youtube.trending.videos");
+  });
+});
 
 describe("ids", () => {
   it("parses video URLs", () => {

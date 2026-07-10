@@ -222,6 +222,61 @@ export class ChannelService {
     };
   }
 
+  async getPlaylists(
+    channelId: string,
+    options: {
+      maxResults?: number;
+      pageToken?: string;
+      forceRefresh?: boolean;
+    } = {},
+  ): Promise<{
+    channelId: string;
+    playlists: Array<{
+      playlistId: string;
+      title: string;
+      description: string;
+      itemCount?: number;
+      publishedAt?: string;
+    }>;
+    nextPageToken?: string;
+  }> {
+    const data = await this.client.request<{
+      items?: Array<{
+        id?: string;
+        snippet?: {
+          title?: string;
+          description?: string;
+          publishedAt?: string;
+        };
+        contentDetails?: { itemCount?: number };
+      }>;
+      nextPageToken?: string;
+    }>(
+      "playlists",
+      {
+        part: "snippet,contentDetails",
+        channelId,
+        maxResults: Math.min(options.maxResults ?? 25, 50),
+        pageToken: options.pageToken,
+      },
+      {
+        ttlHours: this.env.CACHE_TTL_CHANNEL_HOURS,
+        forceRefresh: options.forceRefresh,
+      },
+    );
+
+    const playlists =
+      data.items?.map((item) => ({
+        playlistId: item.id ?? "",
+        title: item.snippet?.title ?? "",
+        description: item.snippet?.description ?? "",
+        itemCount: item.contentDetails?.itemCount,
+        publishedAt: item.snippet?.publishedAt,
+      })) ?? [];
+
+    return { channelId, playlists, nextPageToken: data.nextPageToken };
+  }
+
   private mapChannel(item: YouTubeChannelItem): ChannelProfile {
     const customUrl = item.snippet?.customUrl;
     return {

@@ -37,8 +37,18 @@ export function daysSince(dateIso: string): number {
   return Math.max(1, (now - published) / (1000 * 60 * 60 * 24));
 }
 
+export function hoursSince(dateIso: string): number {
+  const published = new Date(dateIso).getTime();
+  const now = Date.now();
+  return Math.max(1, (now - published) / (1000 * 60 * 60));
+}
+
 export function viewsPerDay(views: number, publishedAt: string): number {
   return views / daysSince(publishedAt);
+}
+
+export function viewsPerHour(views: number, publishedAt: string): number {
+  return views / hoursSince(publishedAt);
 }
 
 export function engagementRate(
