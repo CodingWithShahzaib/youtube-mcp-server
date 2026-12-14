@@ -4,7 +4,7 @@ A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server that ex
 
 Built for creator workflows: audit channels, benchmark videos, discover niches, score titles, and analyze transcripts — all through structured, agent-friendly JSON responses.
 
-**Version:** `0.1.0` · **Node.js:** `>= 20` · **Transport:** stdio
+**Version:** `0.4.0` · **Node.js:** `>= 20` · **Transport:** stdio
 
 ---
 
@@ -51,7 +51,8 @@ Every tool response includes `data`, `summary`, `sources`, and `warnings` so dow
 | **Channels** | Resolve identifiers, fetch profiles, list recent uploads |
 | **Videos** | Details, batch lookup, search, performance snapshots, thumbnails |
 | **Strategy** | Full channel audits, niche opportunity ranking |
-| **Content** | Transcript analysis (user-provided text), title scoring |
+| **Research** | Autocomplete keyword expansion (0 quota), measured keyword scoring, channel-relative outliers |
+| **Content** | Transcripts for any public video (opt-in adapter), hook extraction, title scoring |
 
 ### v0.1 Tool Inventory (17 tools)
 
@@ -90,7 +91,7 @@ Every tool response includes `data`, `summary`, `sources`, and `warnings` so dow
 |------|-------------|
 | `youtube.strategy.channel_audit` | Upload cadence, outliers, title patterns |
 | `youtube.niche.find` | Rank niche opportunities from seed topics |
-| `youtube.transcript.get` | Transcript retrieval (provided text mode) |
+| `youtube.transcript.get` | Transcript for a video (public adapter) or pasted text, with hook + pace |
 | `youtube.transcript.analyze` | Hook, structure, CTA, repurpose signals |
 | `youtube.packaging.analyze_title` | Title clarity, curiosity, length scoring |
 
@@ -368,17 +369,38 @@ All tools accept JSON arguments and return a [structured response](#response-for
   "maxResults": 10
 }
 
-// youtube.transcript.get (provided text)
+// youtube.transcript.get (any public video; needs PUBLIC_TRANSCRIPT_ADAPTER_ENABLED=true)
 {
-  "mode": "provided_text",
-  "transcriptText": "Welcome back to the channel...",
-  "language": "en"
+  "video": "https://youtu.be/dQw4w9WgXcQ",
+  "language": "en",
+  "hookSeconds": 30,
+  "includeSegments": false
 }
 
-// youtube.transcript.analyze
+// youtube.transcript.analyze (pass video or transcriptText)
 {
-  "transcriptText": "In this video we cover...",
+  "video": "dQw4w9WgXcQ",
   "analysisTypes": ["hook", "structure", "cta", "repurpose"]
+}
+
+// youtube.keyword.suggestions (0 API quota)
+{
+  "seed": "sourdough bread",
+  "alphabet": true,
+  "maxResults": 50
+}
+
+// youtube.keyword.research
+{
+  "keyword": "sourdough for beginners",
+  "regionCode": "US"
+}
+
+// youtube.video.find_outliers (each video vs its own channel's median)
+{
+  "query": "sourdough",
+  "recency": "pastMonth",
+  "minOutlierScore": 3
 }
 
 // youtube.packaging.analyze_title
@@ -467,7 +489,7 @@ The quota tracker records usage in SQLite and enforces `MAX_DAILY_QUOTA_UNITS` b
   "dailyLimit": 9000,
   "usedToday": 342,
   "remaining": 8658,
-  "byEndpoint": { "search.list": 300, "videos.list": 42 },
+  "byEndpoint": { "search": 300, "videos": 42 },
   "date": "2026-07-07"
 }
 ```
@@ -483,30 +505,34 @@ The quota tracker records usage in SQLite and enforces `MAX_DAILY_QUOTA_UNITS` b
 
 1. Prefer `youtube.video.batch_get_details` over repeated `get_details` calls
 2. Use `youtube.channel.get_profile` before re-fetching the same channel
-3. Treat `youtube.video.search` as expensive (~100 units each)
-4. Run `youtube.niche.find` with fewer seed topics during development
-5. Monitor with `youtube.quota.status` and `youtube.cache.status`
+3. Treat `youtube.video.search` as expensive (~100 units each). Every search fetches a full page of 50 and is cached, so other tools asking the same query reuse it at no cost
+4. Use `youtube.keyword.suggestions` for keyword discovery; it uses autocomplete, not the Data API
+5. Run `youtube.niche.find` with fewer seed topics during development
+6. Monitor with `youtube.quota.status` and `youtube.cache.status`
 
 ---
 
 ## Transcript Modes
 
-Official YouTube caption download requires OAuth and (for most captions) video owner permissions. v0.1 supports:
+The official Data API only lets a video's owner download captions. To analyze competitors, the server can read the caption tracks YouTube serves to its own players.
 
 | Mode | Status | Description |
 |------|--------|-------------|
+| `auto` (default) | **Supported** | Uses `transcriptText` if given, otherwise the public adapter |
 | `provided_text` | **Supported** | User pastes transcript text for analysis |
+| `public_adapter` | **Opt-in** | Manual or auto captions for any public video |
 | `owner_oauth` | Planned | OAuth-based owner caption access |
-| `public_adapter` | Disabled | Third-party public transcript adapter |
 | `speech_to_text` | Planned | Audio → text pipeline |
 
-Configure enabled modes via `TRANSCRIPT_MODE` (comma-separated). Every transcript response includes provenance metadata.
+Enable the adapter with `PUBLIC_TRANSCRIPT_ADAPTER_ENABLED=true` (or add `public_adapter` to `TRANSCRIPT_MODE`). It is off by default because it is not an official API: it can break when YouTube changes its player, may be rate-limited per IP, and using it is your decision under YouTube's Terms of Service. Transcripts are cached for 7 days.
+
+The adapter prefers manual captions in the requested language, then auto-generated ones, then any other language (with a warning). Responses include `hook` (text in the first `hookSeconds`), `wordCount`, `wordsPerMinute`, `availableLanguages`, and `provenance` (`public_captions` or `public_captions_auto`).
 
 **Example workflow**
 
-1. Copy transcript text manually (or from your own pipeline)
-2. Call `youtube.transcript.get` with `mode: "provided_text"`
-3. Pass the text to `youtube.transcript.analyze` for hook/structure/CTA insights
+1. `youtube.video.find_outliers` with a niche query to find breakout videos
+2. `youtube.transcript.get` on each to read the hook and pace
+3. `youtube.transcript.analyze` with `video` for hook/structure/CTA insights
 
 ---
 
@@ -611,6 +637,14 @@ youtube-mcp-server/
 ```
 
 ---
+
+## What changed in 0.4
+
+- **Keyword research no longer invents search volume.** `estimatedMonthlySearches` was a formula on view counts and has been removed. Demand now combines YouTube autocomplete rank (does YouTube suggest the phrase, and how high?) with top-result views. Competition uses the subscriber counts of ranking channels, the share of small channels (<100k), and result age. Every score comes with a `scoreBreakdown`. Response fields `searchVolume` → `demand`.
+- **New `youtube.keyword.suggestions`**: long-tail keywords and viewer questions from autocomplete, 0 API quota.
+- **Outliers are channel-relative.** Query-mode outliers used to compare each video with the median of the search results, so any video from a big channel looked like a breakout. Each video is now compared with its own channel's median for the same format (Shorts ≤ 3 min vs long-form), ignoring uploads under 7 days old. Use `baseline: "sample"` for the old behavior.
+- **Transcripts for any public video** via the opt-in public adapter; `transcript.analyze` and `transcript.summarize` accept `video`.
+- **Quota fixes.** `search` was recorded as 1 unit instead of 100, so the local budget under-counted searches 100×. Recency-filtered searches now produce stable cache keys, and every search fetches 50 results so tools share one cached page.
 
 ## Roadmap
 

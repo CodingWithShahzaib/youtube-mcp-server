@@ -84,20 +84,41 @@ export const nicheFindInput = withStringArrayAlias(
   "seedTopics",
 );
 
-export const transcriptGetInput = z.object({
-  video: z.string().optional(),
-  mode: z.enum(["provided_text", "owner_oauth", "public_adapter", "speech_to_text"]),
-  transcriptText: z.string().optional(),
-  language: z.string().optional().default("en"),
-});
+export const transcriptGetInput = z
+  .object({
+    video: z.string().optional(),
+    mode: z
+      .enum(["auto", "provided_text", "owner_oauth", "public_adapter", "speech_to_text"])
+      .optional()
+      .default("auto"),
+    transcriptText: z.string().optional(),
+    language: z.string().optional().default("en"),
+    includeSegments: z.boolean().optional().default(false),
+    hookSeconds: coerceInt(5, 120, 30),
+    forceRefresh: z.boolean().optional().default(false),
+  })
+  .refine((d) => Boolean(d.video) || Boolean(d.transcriptText), {
+    message: "Provide video (ID or URL) or transcriptText",
+  });
 
-export const transcriptAnalyzeInput = z.object({
-  transcriptText: z.string().min(10),
-  analysisTypes: z
-    .array(z.enum(["hook", "structure", "repurpose", "cta"]))
-    .optional()
-    .default(["hook", "structure"]),
-});
+/** Shared by analyze/summarize: either pasted text or a video to fetch. */
+const transcriptSourceFields = {
+  transcriptText: z.string().min(10).optional(),
+  video: z.string().min(1).optional().describe("Video ID or URL; fetched via the public adapter"),
+  language: z.string().optional().default("en"),
+};
+const requireTranscriptSource = (d: { transcriptText?: string; video?: string }) =>
+  Boolean(d.transcriptText) || Boolean(d.video);
+
+export const transcriptAnalyzeInput = z
+  .object({
+    ...transcriptSourceFields,
+    analysisTypes: z
+      .array(z.enum(["hook", "structure", "repurpose", "cta"]))
+      .optional()
+      .default(["hook", "structure"]),
+  })
+  .refine(requireTranscriptSource, { message: "Provide transcriptText or video" });
 
 export const packagingAnalyzeTitleInput = z.object({
   title: z.string().min(1),
@@ -110,7 +131,21 @@ export const videoPerformanceSnapshotInput = z.object({
 export const keywordResearchInput = z.object({
   keyword: z.string().min(1),
   regionCode: regionCodeSchema(),
+  language: z.string().optional().default("en"),
   maxResults: coerceInt(1, 50, 20),
+  includeAutocomplete: z.boolean().optional().default(true),
+  forceRefresh: z.boolean().optional().default(false),
+});
+
+export const keywordSuggestionsInput = z.object({
+  seed: z.string().min(1),
+  regionCode: regionCodeSchema(),
+  language: z.string().optional().default("en"),
+  alphabet: z.boolean().optional().default(false),
+  questions: z.boolean().optional().default(true),
+  modifiers: z.boolean().optional().default(true),
+  maxResults: coerceInt(1, 200, 50),
+  measureDemand: z.boolean().optional().default(true),
   forceRefresh: z.boolean().optional().default(false),
 });
 
@@ -146,6 +181,8 @@ export const videoFindOutliersInput = z
       .optional()
       .default("pastMonth"),
     regionCode: regionCodeSchema(),
+    baseline: z.enum(["channel", "sample"]).optional().default("channel"),
+    maxChannels: coerceInt(1, 25, 10),
     forceRefresh: z.boolean().optional().default(false),
   })
   .refine((data) => Boolean(data.channel) || Boolean(data.query), {
@@ -322,9 +359,9 @@ export const channelGetPlaylistsInput = z.object({
   forceRefresh: z.boolean().optional().default(false),
 });
 
-export const transcriptSummarizeInput = z.object({
-  transcriptText: z.string().min(20),
-});
+export const transcriptSummarizeInput = z
+  .object({ ...transcriptSourceFields })
+  .refine(requireTranscriptSource, { message: "Provide transcriptText or video" });
 
 export function recencyToPublishedAfter(recency: string): string | undefined {
   if (recency === "any") return undefined;
@@ -339,5 +376,9 @@ export function recencyToPublishedAfter(recency: string): string | undefined {
   };
   const hours = offsets[recency];
   if (!hours) return undefined;
-  return new Date(now.getTime() - hours * 60 * 60 * 1000).toISOString();
+  // Round down so repeated calls produce the same cache key (15-minute steps
+  // for pastHour, whole hours otherwise) instead of a new key every millisecond.
+  const stepMs = hours === 1 ? 15 * 60 * 1000 : 60 * 60 * 1000;
+  const since = now.getTime() - hours * 60 * 60 * 1000;
+  return new Date(Math.floor(since / stepMs) * stepMs).toISOString();
 }

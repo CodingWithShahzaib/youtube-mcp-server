@@ -1,5 +1,5 @@
 import { loadEnv } from "../config/env.js";
-import { MAX_BATCH_VIDEO_IDS } from "../config/defaults.js";
+import { MAX_BATCH_VIDEO_IDS, SEARCH_PAGE_SIZE } from "../config/defaults.js";
 import { getYouTubeClient } from "./youtubeClient.js";
 import {
   chunk,
@@ -153,7 +153,9 @@ export class VideoService {
     const params: Record<string, string | number | undefined> = {
       part: "snippet",
       q: options.query,
-      maxResults: Math.min(options.maxResults ?? 10, 50),
+      // Always request a full page: search.list costs 100 units regardless of
+      // size, and a fixed size lets every tool share one cached result set.
+      maxResults: SEARCH_PAGE_SIZE,
       order: options.order ?? "relevance",
       type: options.type ?? "video",
       channelId: options.channelId,
@@ -182,7 +184,8 @@ export class VideoService {
       forceRefresh: options.forceRefresh,
     });
 
-    return (data.items ?? []).map((item) => ({
+    const limit = Math.min(options.maxResults ?? 10, SEARCH_PAGE_SIZE);
+    return (data.items ?? []).slice(0, limit).map((item) => ({
       videoId: item.id?.videoId,
       channelId: item.id?.channelId,
       title: item.snippet?.title ?? "",

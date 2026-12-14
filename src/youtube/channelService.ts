@@ -222,6 +222,51 @@ export class ChannelService {
     };
   }
 
+  /**
+   * Fetch many channel profiles at 1 quota unit per 50 channels (vs 1 per
+   * channel with getProfile). Missing channels are simply absent from the map.
+   */
+  async getProfiles(
+    channelIds: string[],
+    forceRefresh = false,
+  ): Promise<Map<string, ChannelProfile>> {
+    const unique = [...new Set(channelIds.filter(Boolean))].sort();
+    const out = new Map<string, ChannelProfile>();
+    for (let i = 0; i < unique.length; i += 50) {
+      const batch = unique.slice(i, i + 50);
+      const data = await this.client.request<ChannelsListResponse>(
+        "channels",
+        { part: "snippet,statistics,contentDetails", id: batch.join(",") },
+        { ttlHours: this.env.CACHE_TTL_CHANNEL_HOURS, forceRefresh },
+      );
+      for (const item of data.items ?? []) {
+        const profile = this.mapChannel(item);
+        out.set(profile.channelId, profile);
+      }
+    }
+    return out;
+  }
+
+  /** Latest video IDs from a playlist (1 quota unit). */
+  async getPlaylistVideoIds(
+    playlistId: string,
+    maxResults = 30,
+    forceRefresh = false,
+  ): Promise<string[]> {
+    const data = await this.client.request<{
+      items?: Array<{ contentDetails?: { videoId?: string } }>;
+    }>(
+      "playlistItems",
+      { part: "contentDetails", playlistId, maxResults: Math.min(maxResults, 50) },
+      { ttlHours: this.env.CACHE_TTL_VIDEO_HOURS, forceRefresh },
+    );
+    return (
+      data.items
+        ?.map((item) => item.contentDetails?.videoId)
+        .filter((id): id is string => Boolean(id)) ?? []
+    );
+  }
+
   async getPlaylists(
     channelId: string,
     options: {

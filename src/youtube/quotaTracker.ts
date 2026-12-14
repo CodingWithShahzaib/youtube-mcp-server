@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadEnv } from "../config/env.js";
-import { QUOTA_COSTS } from "../config/defaults.js";
+import { quotaCostFor } from "../config/defaults.js";
 
 export interface QuotaStatus {
   dailyLimit: number;
@@ -43,7 +43,7 @@ export class QuotaTracker {
   }
 
   record(endpoint: string, requestId?: string, cost?: number): number {
-    const estimatedCost = cost ?? QUOTA_COSTS[endpoint] ?? 1;
+    const estimatedCost = cost ?? quotaCostFor(endpoint);
     this.db
       .prepare(
         `INSERT INTO quota_events (endpoint, estimated_cost, request_id, created_at)
@@ -64,7 +64,7 @@ export class QuotaTracker {
   }
 
   assertAvailable(endpoint: string): void {
-    const cost = QUOTA_COSTS[endpoint] ?? 1;
+    const cost = quotaCostFor(endpoint);
     const used = this.getUsedToday();
     if (used + cost > this.dailyLimit) {
       throw new Error(
